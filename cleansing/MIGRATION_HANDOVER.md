@@ -8,7 +8,8 @@
 | Data snapshot | Salesforce export of **29 Oct 2026** |
 | Status of client review | **Not started.** All Tim Daikin decision columns are empty (confirmed by owner). |
 | Salesforce changes made so far | **None.** Everything is a proposal only. |
-| Document prepared | 17 Dec 2026, read-only review. No repo file was changed. |
+| Document prepared | 17 Dec 2026 (§11 guide + lookup tool added later the same day). |
+| New analyst / AI model? | **Read §11 first**, then run `python cleansing/tools/lookup_id.py <ID>`. |
 
 > Legend used in this document
 > - ✅ **Verified** — checked directly against the files/data.
@@ -91,6 +92,7 @@ path   : cleansing/client_review/Mandatory for Client/Daikin_Cleansing_Data_Regi
 | Translation / layout | `review_dan_terjemahkan.py`, `output_layout.py`, `regional_client_display.py`, `regional_note_compaction.py` | 🟠 | Translate to Indonesian, folder layout, client wording. |
 | **Daikin workbook post-processing** | `update_regional_client_workbook.py`, `reclassify_valid_regions.py`, `daikin_parent_review.py`, `daikin_relation_rows.py`, `finalize_daikin_review.py`, `daikin_qualified_renames.py`, `daikin_review_clarity.py`, `daikin_review_readability.py`, `merge_daikin_changes.py`, `daikin_identity_review.py`, `polish_daikin_workbook.py`, `apply_daikin_wide_review.py`, `kelurahan_wide.py`, `compact_daikin_notes.py` | 🟠 | Edit the **existing** xlsx in place (with a backup), step by step. |
 | Slides | `build_daikin_review_slides.py`, `build_master_salesforce_summary.py` | ⚪ | Generate the PDF/PPTX. |
+| **Lookup tool (read-only)** | `cleansing/tools/lookup_id.py` | 🔴 | Shows everything about one ID (raw CSV, pipeline, master inventory, candidates, Daikin rows). See §11.2. |
 | Tests | `cleansing/tests/test_*.py` (unit), `check_*.py` (workbook checks), `REGIONAL_MATCHING_REVIEW.md` | 🟠 | ✅ `python -m unittest discover -s cleansing/tests` → **156 tests pass**. |
 | Deps | `cleansing/requirements.txt` | 🟠 | pandas 2.2.3, openpyxl 3.1.5, xlsxwriter 3.2.9, lxml 6.1.1. |
 
@@ -222,3 +224,129 @@ Daikin workbook script history (order they were introduced, from git log): `upda
 3. Is the master final, or can it be corrected (odd casing, spacing, the 4 duplicate master paths)?
 4. Should the old files (`01_`, `02_`, old ZIPs, management_summary) be archived or removed from the branch?
 5. Will a fresh Salesforce export be taken before loading (recommended)?
+
+---
+
+## 11. 🤖 Guide for a new analyst or AI model (read this before answering any question)
+
+This section exists so that **any** person or model (Claude, ChatGPT/Codex, Gemini, …) can answer questions such as *"why does ID X have no recommended ID?"* or *"why is this row in PERUBAHAN?"* without re-reading all the scripts.
+
+### 11.1 Ground rules from the owner (decided in earlier sessions)
+1. **Focus only on** `Daikin_Cleansing_Data_Regional.xlsx`. Ignore `01_REVIEW_CLIENT_SEDERHANA.xlsx` and `02_REVIEW_CLIENT_DATA_REGIONAL.xlsx`.
+2. All Tim Daikin decision columns are **still empty** (no client input yet).
+3. **Do not change any file** (workbook, scripts, data) unless the owner explicitly asks. Answering = read-only.
+4. Answer in **Bahasa Indonesia**, professional but simple. Separate **verified facts** (checked in data) from **assumptions/recommendations**. Point out weak assumptions and suggest a better approach.
+5. Never send the owner's personal data to external services.
+6. All work lives on branch `cleansing/service-territory-review-2026-10-29`. `main` has only raw inputs.
+
+### 11.2 Fastest way to investigate one ID ✅ (tested)
+```bash
+python cleansing/tools/lookup_id.py a1nJ4000000KfOXIA0
+```
+Read-only. Prints, in ~30 s: (1) raw Salesforce CSV row, (2) pipeline status, (3) master target inventory for the current **and** candidate locations plus their parents, (4) pipeline candidates, (5) every Daikin workbook row containing the ID (any sheet). Add `--skip-workbook` for a ~5 s answer from CSV/pipeline only. Needs `openpyxl` (see `cleansing/requirements.txt`).
+
+### 11.3 ID prefixes (Salesforce object keys in this org) ✅
+| Prefix | Object | Raw file | Parent field(s) |
+|---|---|---|---|
+| `a3g` | Provinsi__c | `Provinsi.csv` | – |
+| `a1o` | Kota_Kabupaten__c | `Kota Kabupaten.csv` | `Provinsi__c` |
+| `a1p` | Kecamatan__c | `Kecamatan.csv` | `Kota_Kabupaten__c` |
+| `a1n` | Kelurahan__c | `Kelurahan.csv` | `Kecamatan__c` (main), `Kota_Kabupaten__c` (direct city), `Kecamatans__c` (legacy) |
+
+🔶 IDs with `J4` after the prefix appear to be older records and `fC` newer ones (observation, not verified for every record). ✅ Raw CSVs are **cp1252** encoded.
+
+### 11.4 Manual lookup recipe (if the tool cannot be used)
+```python
+import pandas as pd, zipfile
+rid = 'a1nJ4000000KfOXIA0'
+raw = pd.read_csv('Kelurahan.csv', dtype=str, encoding='cp1252', keep_default_na=False)
+z = zipfile.ZipFile('cleansing/Salesforce_cleansing_CSVs_and_scripts.zip')
+rec = pd.read_csv(z.open('cleansing/output/05_All_Records/Kelurahan_all_records.csv'), dtype=str, keep_default_na=False)
+inv = pd.read_csv(z.open('cleansing/output/04_Master_Targets/Master_target_inventory.csv'), dtype=str, keep_default_na=False)
+cand = pd.read_csv(z.open('cleansing/output/03_Manual_Review/Review_candidates.csv'), dtype=str, keep_default_na=False)
+wb = pd.read_excel('cleansing/client_review/Mandatory for Client/Daikin_Cleansing_Data_Regional.xlsx', sheet_name=None, dtype=str)
+print(raw[raw.Id == rid].T, rec[rec.Id_Sumber == rid].T, cand[cand.Id_Sumber == rid].T)
+print(inv[inv.Hierarki_Master.str.contains('Tompobulu')])           # location of interest
+```
+Workbook ID column per sheet: `Id Salesforce` (VALID *), `Id Data` (PERUBAHAN *), `Id Duplikat` / `Id Yang Dipertahankan` (DATA DUPLIKAT), `Id Sumber` (DATA BELUM JELAS, PILIHAN MAPPING). CALON DATA BARU has no source ID (it lists master locations).
+
+### 11.5 Status dictionary
+
+**A. Pipeline `Status` (05_All_Records) → meaning → where it usually appears in the Daikin workbook**
+
+| Pipeline status (Indonesian / English code) | Meaning | Usual Daikin sheet |
+|---|---|---|
+| `VALID_RECORD_UTAMA` / VALID_CANONICAL | Chosen ID, name and parents match master | VALID * |
+| `USULAN_UPDATE_RECORD_UTAMA` / CANONICAL_UPDATE_PROPOSED | Chosen ID; name and/or parent ID must change | PERUBAHAN * |
+| `DUPLIKAT_DIPETAKAN` / MAPPED_DUPLICATE | Same location as another chosen ID | DATA DUPLIKAT ("Usulan duplikat — pemeriksaan sebelumnya") |
+| `COCOK_MASTER_ID_TARGET_BELUM_TERVERIFIKASI` / MAPPED_TARGET_UNRESOLVED | Location matches but no verified main ID for it | VALID KELURAHAN "Penetapan ID utama" (1,059), DATA BELUM JELAS "Lokasi cocok; ID perlu diperiksa", or moved by Daikin scripts to PERUBAHAN / DATA DUPLIKAT |
+| `TINJAU_KONFLIK_INDUK` / REVIEW_PARENT_CONFLICT | Kelurahan: kecamatan's city ≠ direct city | DATA BELUM JELAS ("Wilayah yang tercatat berbeda" or "Lokasi dari teks") |
+| `TINJAU_INDUK_HASIL_PEMULIHAN` / REVIEW_RECOVERED_PARENT | Parent recovered from text/legacy field | DATA BELUM JELAS ("Lokasi perlu dikonfirmasi") or PERUBAHAN |
+| `TINJAU_BELUM_COCOK` / REVIEW_UNMATCHED | Name not found inside its parent, or parent unknown | DATA BELUM JELAS |
+
+⚠️ The Daikin post-processing scripts **move some rows** between sheets (same-ID repairs → PERUBAHAN, name-variation/typo duplicates → DATA DUPLIKAT). Never infer the sheet from the status alone; check with the lookup tool.
+
+**B. `Hasil_Verifikasi_Target` (Master_target_inventory) — is there a main ID for a master location?**
+
+| Code | Meaning |
+|---|---|
+| `ID_MASTER_TERVERIFIKASI` | ID from master sheet verified against the full hierarchy → main ID |
+| `RECORD_UNIK_DENGAN_NAMA_MASTER` | No master ID; exactly one record with the exact master name → main ID |
+| `SUMBER_COCOK_UNIK_PERLU_PERUBAHAN_NAMA` | One matching record, needs rename → main ID |
+| `TINJAU_KONFLIK_ID_MASTER` | Master gives an ID that does not verify → no main ID |
+| `TINJAU_BEBERAPA_CALON_RECORD_UTAMA` | Several exact-name records → no main ID until chosen |
+| `BELUM_ADA_RECORD_UTAMA_TERVERIFIKASI` | No usable record → CALON DATA BARU (`USULAN_INSERT_SETELAH_INDUK_TERSEDIA`) |
+
+**C. Candidate `Status_Verifikasi_ID` → Daikin label ("Rekomendasi Status" / "Status Rekomendasi")** (source: `regional_client_display.py`)
+
+| Code | Daikin label |
+|---|---|
+| ID_TERVERIFIKASI | ID sesuai lokasi |
+| ID_ALTERNATIF_TERVERIFIKASI_UNTUK_REVIEW | Perlu konfirmasi ID utama |
+| ID_MASTER_AMBIGU (or several IDs) | Perlu pilih satu ID |
+| ID_MASTER_TIDAK_ADA_DALAM_EKSPOR | ID tidak ditemukan di file Salesforce |
+| ID_MASTER_BERBEDA_HIERARKI | Lokasi ID perlu diperiksa |
+| KONFLIK_RELASI_ID_MASTER | Kabupaten/kota berbeda |
+| INDUK_ID_MASTER_PERLU_KONFIRMASI | Hubungan wilayah perlu dicek |
+| ID_MASTER_PERLU_KONFIRMASI | ID perlu dikonfirmasi |
+| RECORD_TERSEDIA_BELUM_TERVERIFIKASI | ID perlu diperiksa |
+| BELUM_ADA_ID_TERVERIFIKASI | ID belum dipastikan |
+| KOTA_SUMBER_PERLU_KONFIRMASI | Kabupaten/kota perlu dikonfirmasi |
+
+Overrides: a candidate from full `Combined__c` text → **"Lokasi dari teks; perlu konfirmasi"**; source with unknown parent → **"Wilayah sumber perlu dikonfirmasi"**; cross-level hit → "Nama ditemukan di tingkat lain" (never has an ID).
+
+**D. DATA BELUM JELAS "Status Sederhana"**: "Perlu konfirmasi Tim Daikin" (no safe match), "Lokasi cocok; ID perlu diperiksa" (MAPPED_TARGET_UNRESOLVED), "Wilayah yang tercatat berbeda" (parent conflict), "Lokasi perlu dikonfirmasi" (recovered parent), "Lokasi dari teks; perlu konfirmasi" (Combined__c match).
+
+### 11.6 Column map — Daikin workbook ↔ pipeline
+| Daikin sheet / column | Comes from |
+|---|---|
+| DATA BELUM JELAS · Hierarki Parent Yang Teridentifikasi | `Hierarki_Induk_Terurai` (path of the current parent lookup) |
+| DATA BELUM JELAS · Hierarki Kota Langsung | `Hierarki_Kota_Langsung_Terurai` |
+| DATA BELUM JELAS · Rekomendasi Nama / Lokasi | rank-1 candidate `Nama_Kandidat` / `Hierarki_Kandidat` |
+| DATA BELUM JELAS · Rekomendasi ID Salesforce | `Id_Target_Kandidat`, else `ID_Master_Perlu_Verifikasi`. **Empty = no verified record at that location** (check inventory, §11.7) |
+| PILIHAN MAPPING | all candidates + cross-level findings for the same `Id Sumber` |
+| PERUBAHAN * · Nilai Usulan (Parent) | `Id_Target` of the parent location in Master_target_inventory |
+| PERUBAHAN * · Nilai Usulan (Nama) | last element of the master path (exact master spelling) |
+| DATA DUPLIKAT · Id Yang Dipertahankan | `Id_Target` of the location |
+| CALON DATA BARU | inventory rows with empty `Id_Target`; "Id Parent Yang Diharapkan" = `Id_Target_Induk`; "Jumlah Data Lama Yang Cocok" = `Jumlah_Sumber_Cocok_Deterministik` (**deterministic matches only** — records sitting in DATA BELUM JELAS are not counted, so 0 does not mean "no record exists") |
+
+### 11.7 Decision tree — "Why does this row have no recommended ID?"
+1. Run the lookup tool. Look at section 3 for the **recommended location** and its parents.
+2. Recommended location has `Id_Target` empty?
+   - Its **parent** also has no ID → the parent must be created first (example: Pucak, §11.8 #1).
+   - Parent has an ID → no Salesforce record exists at that exact location yet; the source record itself is the natural candidate once its relations are fixed.
+3. Several IDs → "Perlu pilih satu ID".
+4. Candidate is a cross-level finding ("Nama ditemukan di tingkat lain") → IDs are **never** filled by design.
+5. Parent of the source unknown → only exact-name candidates, no guessing of province.
+
+### 11.8 Worked examples (verified in earlier sessions — reuse as answer patterns)
+1. **`a1nJ4000000KfOXIA0` Pucak — no recommended ID (DATA BELUM JELAS).** Kecamatan__c = Tompobulu `a1pJ40000008Y5aIAE` (Kab. Bantaeng) but direct city = Kab. Maros `a1oJ40000009JNTIA2` → `TINJAU_KONFLIK_INDUK`. `Combined__c` "Pucak,Tompobulu, Maros, Sulawesi Selatan 90565" matches master path Sulawesi Selatan | Kab. Maros | Tompobulu | Pucak. Master has 3 Tompobulu (Bantaeng, Gowa, Maros); Salesforce has only the Bantaeng one, so Tompobulu-Maros has no ID → Pucak-Maros has no ID. Fix: create Kecamatan Tompobulu (Kab. Maros), then update Pucak's `Kecamatan__c`; **keep** ID `a1nJ4000000KfOXIA0` and do not insert a new Pucak although CALON DATA BARU lists it with 0 matches. Same pattern: Benteng Gajah, Bonto Manurung, Bonto Somba, Toddolimae (Maros) and 7 Gowa kelurahan.
+2. **PERUBAHAN KECAMATAN "Nama" rows that look unchanged.** All 66 differ. Compare **Nilai Sekarang vs Nilai Usulan** (not Nama Data). 49 case only (`PUJUT`→`Pujut`), 6 spacing (`Bojonggede`→`Bojong Gede`), 11 comma suffix removed (`Kandis, Ogan Ilir`→`Kandis`). Matching ignores case/spaces; rename proposal compares exact text (`cleanse.py`: `Source_Name != master name`). Some follow odd master casing (`Muko-Muko`→`Muko-muko`). 11 IDs also have a separate Parent row.
+3. **"Banjar" `a1oJ40000009JKeIAM` (Jawa Barat).** User column `Name Changes` says `Kab. Banjar`, which is in Kalimantan Selatan. Correct recommendation is Kota Banjar `a1ofC00000EcXD8QAN` (record already exists) → likely duplicate.
+4. **Kab. Kupang in CALON DATA BARU.** Both "Kupang" `a1oJ40000009UJTIA2` and "Kupang Nusa Tenggara Timur" `a1oJ40000009UJdIAM` have `Name Changes` = Kota Kupang. 🔶 One may really be Kab. Kupang; check its Kecamatan children.
+5. **Madura `a1oJ40000009JPKIA2` (Kota/Kab, Jawa Timur).** Name exists only as kelurahan elsewhere; the automatic "Madiun" guess was deliberately removed (`finalize_daikin_review.py`). Needs owner decision on level/location.
+
+### 11.9 How to answer the owner
+- Start with the direct answer (one or two sentences), then the evidence as a small table (raw value → master → workbook), then the reason in the code (file + rule), then a concrete recommendation and which yellow columns to fill.
+- Label what is ✅ verified vs 🔶 assumption.
+- If a pattern affects more rows than the one asked about, quantify it and offer a full list — do not change files without permission.
